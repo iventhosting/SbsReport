@@ -1,3 +1,5 @@
+using System.Data;
+using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -45,7 +47,30 @@ public static class SbsReportExtensions
         services.AddSingleton<ReportExportService>();
         services.AddSingleton<SbsReportEngine>();
         services.AddSingleton<ReportStorageService>();
+        services.AddSingleton<SbsPreviewCache>();
 
+        return services;
+    }
+
+    /// <summary>
+    /// Web Designer önizlemesine ve sunucu tarafı dışa aktarmaya host uygulamanın verisini bağlar.
+    /// Örnek: builder.Services.AddSbsReportDataProvider&lt;PersonelVeriSaglayici&gt;();
+    /// </summary>
+    public static IServiceCollection AddSbsReportDataProvider<TProvider>(this IServiceCollection services)
+        where TProvider : class, ISbsReportDataProvider
+    {
+        services.AddSingleton<ISbsReportDataProvider, TProvider>();
+        return services;
+    }
+
+    /// <summary>
+    /// Web Designer önizlemesine ve sunucu tarafı dışa aktarmaya veriyi bir temsilciyle bağlar.
+    /// Örnek: builder.Services.AddSbsReportDataProvider(async (rapor, ct) => await VeriOku(ct));
+    /// </summary>
+    public static IServiceCollection AddSbsReportDataProvider(this IServiceCollection services,
+        Func<SbsReportDocument, CancellationToken, Task<DataSet?>> load)
+    {
+        services.AddSingleton<ISbsReportDataProvider>(new DelegateSbsReportDataProvider(load));
         return services;
     }
 
@@ -110,27 +135,35 @@ public static class SbsReportExtensions
                 : Results.NotFound(new { error = "Rapor bulunamadı." });
         });
 
-        api.MapPost("/reports/render", (RenderRequest request, ReportRenderEngine engine, ReportStorageService storage) =>
+        api.MapPost("/reports/render", async (RenderRequest request, HttpContext http, ReportRenderEngine engine, ReportStorageService storage, SbsPreviewCache cache) =>
         {
-            SbsReportDocument? masterDoc = null;
-            if (!string.IsNullOrWhiteSpace(request.Report.MasterReportName) &&
-                !string.Equals(request.Report.MasterReportName, request.Report.Name, StringComparison.OrdinalIgnoreCase))
-            {
-                masterDoc = storage.LoadReport(request.Report.MasterReportName);
-            }
-            var rendered = engine.Render(request.Report, request.Data, masterDoc);
-            return Results.Ok(rendered);
+            var provider = http.RequestServices.GetService<ISbsReportDataProvider>();
+            var (rendered, dataLoadMs) = await RenderWithDataAsync(request, engine, storage, provider, http.RequestAborted);
+            var total = rendered.Pages.Count;
+            var window = request.PageWindow is > 0 ? request.PageWindow.Value : 0;
+            if (window == 0 || total <= window)
+                return Results.Ok(PreviewResult.From(rendered, rendered.Pages, 0, null, dataLoadMs));
+
+            var id = cache.Add(rendered);
+            return Results.Ok(PreviewResult.From(rendered, rendered.Pages.GetRange(0, window), 0, id, dataLoadMs));
         });
 
-        api.MapPost("/reports/export/{format}", (string format, RenderRequest request, ReportRenderEngine engine, ReportExportService exporter, ReportStorageService storage) =>
+        // Büyük önizlemelerde sayfa penceresi: /reports/render/{renderId}/pages?from=0&count=50
+        api.MapGet("/reports/render/{renderId}/pages", (string renderId, int? from, int? count, SbsPreviewCache cache) =>
         {
-            SbsReportDocument? masterDoc = null;
-            if (!string.IsNullOrWhiteSpace(request.Report.MasterReportName) &&
-                !string.Equals(request.Report.MasterReportName, request.Report.Name, StringComparison.OrdinalIgnoreCase))
-            {
-                masterDoc = storage.LoadReport(request.Report.MasterReportName);
-            }
-            var rendered = engine.Render(request.Report, request.Data, masterDoc);
+            var rendered = cache.Get(renderId);
+            if (rendered is null) return Results.NotFound(new { error = "Önizleme süresi doldu, yenileyin." });
+            var total = rendered.Pages.Count;
+            var start = Math.Clamp(from ?? 0, 0, Math.Max(0, total - 1));
+            var take = Math.Clamp(count ?? 50, 1, 200);
+            take = Math.Min(take, total - start);
+            return Results.Ok(PreviewResult.From(rendered, rendered.Pages.GetRange(start, take), start, renderId, null));
+        });
+
+        api.MapPost("/reports/export/{format}", async (string format, RenderRequest request, HttpContext http, ReportRenderEngine engine, ReportExportService exporter, ReportStorageService storage) =>
+        {
+            var provider = http.RequestServices.GetService<ISbsReportDataProvider>();
+            var (rendered, _) = await RenderWithDataAsync(request, engine, storage, provider, http.RequestAborted);
             var (bytes, contentType, ext) = exporter.Export(rendered, format);
             var fileName = (string.IsNullOrWhiteSpace(request.Report.Name) ? "Rapor" : request.Report.Name) + ext;
             return Results.File(bytes, contentType, fileName);
@@ -144,6 +177,29 @@ public static class SbsReportExtensions
             var rows = demo.ResolveRows(new SbsReportDocument(), name, null);
             return Results.Ok(rows);
         });
+    }
+
+    /// <summary>İstekte veri yoksa host veri sağlayıcısından DataSet alır ve raporu çizer.</summary>
+    private static async Task<(RenderedReport Rendered, double? DataLoadMs)> RenderWithDataAsync(
+        RenderRequest request, ReportRenderEngine engine, ReportStorageService storage, ISbsReportDataProvider? provider, CancellationToken ct)
+    {
+        SbsReportDocument? masterDoc = null;
+        if (!string.IsNullOrWhiteSpace(request.Report.MasterReportName) &&
+            !string.Equals(request.Report.MasterReportName, request.Report.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            masterDoc = storage.LoadReport(request.Report.MasterReportName);
+        }
+
+        if ((request.Data is null || request.Data.Count == 0) && provider is not null)
+        {
+            var sw = Stopwatch.StartNew();
+            var dataSet = await provider.GetDataAsync(request.Report, ct);
+            sw.Stop();
+            if (dataSet is { Tables.Count: > 0 })
+                return (engine.Render(request.Report, dataSet, null, masterDoc), Math.Round(sw.Elapsed.TotalMilliseconds, 1));
+        }
+
+        return (engine.Render(request.Report, request.Data, masterDoc), null);
     }
 
     private static IResult ServeEmbeddedAsset(string fileName, string contentType)
@@ -161,4 +217,39 @@ public class RenderRequest
 {
     public SbsReportDocument Report { get; set; } = new();
     public Dictionary<string, List<Dictionary<string, JsonElement>>>? Data { get; set; }
+
+    /// <summary>
+    /// Önizleme için ilk yanıtta dönecek en fazla sayfa sayısı. Rapor daha uzunsa kalan sayfalar
+    /// /reports/render/{renderId}/pages ile parça parça alınır. Boşsa tüm sayfalar döner.
+    /// </summary>
+    public int? PageWindow { get; set; }
+}
+
+/// <summary>Önizleme yanıtı: RenderedReport alanları + sayfa penceresi bilgisi.</summary>
+public class PreviewResult
+{
+    public string ReportName { get; set; } = string.Empty;
+    public double PageWidthMm { get; set; }
+    public double PageHeightMm { get; set; }
+    public double RenderTimeMs { get; set; }
+    public double? DataLoadMs { get; set; }
+    public SbsWatermark? Watermark { get; set; }
+    public int TotalPages { get; set; }
+    public int PageOffset { get; set; }
+    public string? RenderId { get; set; }
+    public List<RenderedPage> Pages { get; set; } = new();
+
+    internal static PreviewResult From(RenderedReport r, List<RenderedPage> pages, int offset, string? renderId, double? dataLoadMs) => new()
+    {
+        ReportName = r.ReportName,
+        PageWidthMm = r.PageWidthMm,
+        PageHeightMm = r.PageHeightMm,
+        RenderTimeMs = r.RenderTimeMs,
+        DataLoadMs = dataLoadMs,
+        Watermark = r.Watermark,
+        TotalPages = r.Pages.Count,
+        PageOffset = offset,
+        RenderId = renderId,
+        Pages = pages,
+    };
 }

@@ -44,6 +44,14 @@ Kurumsal .NET projelerinde raporlama için yüksek lisans bedelleri ödemek, Chr
 
 ---
 
+## 🎬 Canlı Test: PostgreSQL'den 100.000 Satır, Designer Önizlemesi
+
+<img src="https://raw.githubusercontent.com/iventhosting/SbsReport/main/assets/canli-100k-onizleme.gif" alt="SbsReport Designer: PostgreSQL'den 100.000 satır, 5.883 sayfa önizleme" width="100%" />
+
+Gerçek ekran kaydı (kesintisiz, hızlandırmasız): PostgreSQL'deki 100.000 satırlık tablo `AddSbsReportDataProvider` ile Designer'a bağlanır; Önizleme'ye basınca veritabanı okuma **0,23 sn**, 5.883 sayfaya dizme **1,24 sn**. "Sayfaya git" ile 5883. sayfa anında açılır; aynı raporun tamamı PDF olarak (12,8 MB) **6,6 sn**'de iner. *Intel Core i5-14400 · 16 GB · .NET 10 Release · PostgreSQL 17 (Docker) · çalışan sunucu · kurgusal veri.*
+
+---
+
 ## 📊 Performans Benchmark (`3.836` & `100.000` Satır)
 
 Gerçek 9 kolonlu kurumsal personel listesi + Master Header/Footer şablonu üzerinde, `.NET 10 Release` derlemesiyle ölçülmüştür:
@@ -102,6 +110,28 @@ app.Run();
 ```
 
 Tarayıcınızdan **`/sbs-report`** adresine gidin — gömülü Web Designer IDE anında açılır.
+
+#### Designer Önizlemesini Kendi Veritabanınıza Bağlayın (Veri Sağlayıcı)
+
+Web Designer önizlemesi ve sunucu tarafı dışa aktarma, istekte veri gönderilmediğinde host uygulamanızın veri sağlayıcısını çağırır. DataSet içindeki tablo adı raporun veri kaynağı adıyla eşleştirilir (tek tablo varsa otomatik bağlanır); `null` dönerseniz rapor kendi satır içi/demo verisiyle çizilir.
+
+```csharp
+builder.Services.AddSbsReportDataProvider(async (rapor, ct) =>
+{
+    if (rapor.Name != "personel_listesi") return null;
+
+    await using var db = new NpgsqlConnection(connectionString);
+    await db.OpenAsync(ct);
+    var tablo = new DataTable("SqlDataSource1");
+    tablo.Load(await new NpgsqlCommand("SELECT ... FROM personel ORDER BY id", db).ExecuteReaderAsync(ct));
+    var veri = new DataSet();
+    veri.Tables.Add(tablo);
+    return veri;
+});
+// veya sınıf olarak: builder.Services.AddSbsReportDataProvider<PersonelVeriSaglayici>();  (ISbsReportDataProvider)
+```
+
+Büyük raporlarda önizleme sayfa penceresiyle çalışır: tarayıcıya ilk 40 sayfa gelir, diğer sayfalar (ör. 5.883 sayfalık 100.000 satırlık rapor) "Sayfaya git" kutusu veya Önceki/Sonraki ile sunucudan parça parça istenir. Yazdır/PDF ve Excel düğmeleri bu durumda raporun tamamını sunucuda üretir.
 
 ### 3. C# Kodundan Headless Rapor Basma (`DataSet` → PDF & Excel)
 

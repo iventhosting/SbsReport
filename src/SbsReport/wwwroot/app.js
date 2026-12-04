@@ -3114,21 +3114,21 @@
     });
 
     // Preview Bar Actions
-    $('#btnPrintPdf')?.addEventListener('click', () => window.print());
-    $('#btnExportExcel')?.addEventListener('click', exportExcelHtml);
+    // Sayfa penceresiyle önizlenen büyük raporda tarayıcıda yalnızca bir kısım sayfa var: tamamı sunucudan alınır
+    $('#btnPrintPdf')?.addEventListener('click', () => state.rendered?.renderId ? exportServerFormat('pdf') : window.print());
+    $('#btnExportExcel')?.addEventListener('click', () => state.rendered?.renderId ? exportServerFormat('xlsx') : exportExcelHtml());
     $('#btnExportHtml')?.addEventListener('click', exportStandaloneHtml);
     $('#btnRefreshPreview')?.addEventListener('click', () => renderPreview());
     $('#btnPrevPage')?.addEventListener('click', () => {
-      if (state.previewPageIndex > 0) {
-        state.previewPageIndex--;
-        scrollToPreviewPage(state.previewPageIndex);
-      }
+      if (state.previewPageIndex > 0) goPreviewPage(state.previewPageIndex - 1);
     });
     $('#btnNextPage')?.addEventListener('click', () => {
-      if (state.rendered && state.previewPageIndex < state.rendered.pages.length - 1) {
-        state.previewPageIndex++;
-        scrollToPreviewPage(state.previewPageIndex);
-      }
+      if (state.rendered && state.previewPageIndex < totalPreviewPages() - 1) goPreviewPage(state.previewPageIndex + 1);
+    });
+    $('#pageJumpInput')?.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      const n = parseInt(e.target.value, 10);
+      if (Number.isFinite(n)) goPreviewPage(n - 1);
     });
   }
 
@@ -3537,17 +3537,56 @@
       const res = await fetch(apiUrl('/reports/render'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ report: state.report })
+        body: JSON.stringify({ report: state.report, pageWindow: PREVIEW_PAGE_WINDOW })
       });
       state.rendered = await res.json();
+      state.rendered.totalPages ??= state.rendered.pages.length;
+      state.rendered.pageOffset ??= 0;
       state.previewPageIndex = 0;
-      $('#renderPerfBadge').textContent = `⚡ ${state.rendered.renderTimeMs} ms`;
+      const r = state.rendered;
+      $('#renderPerfBadge').textContent = (r.dataLoadMs != null ? `🗄 DB ${Math.round(r.dataLoadMs)} ms · ` : '') + `⚡ ${Math.round(r.renderTimeMs)} ms`;
+      const jump = $('#pageJumpInput');
+      if (jump) { jump.max = r.totalPages; jump.value = ''; }
       drawPreviewPages();
-      setStatus(t('previewReady', state.rendered.pages.length, state.rendered.renderTimeMs));
+      setStatus(t('previewReady', r.totalPages.toLocaleString(), Math.round(r.renderTimeMs)));
     } catch (e) {
       console.error(e);
       setStatus('Önizleme oluşturulamadı.');
     }
+  }
+
+  // Büyük raporlarda tarayıcıya aynı anda gelen en fazla sayfa; kalanı sunucudan parça parça istenir
+  const PREVIEW_PAGE_WINDOW = 40;
+  function totalPreviewPages() {
+    return state.rendered ? (state.rendered.totalPages ?? state.rendered.pages.length) : 0;
+  }
+
+  async function goPreviewPage(idx) {
+    const r = state.rendered;
+    if (!r) return;
+    const total = totalPreviewPages();
+    idx = Math.max(0, Math.min(total - 1, idx));
+    const offset = r.pageOffset || 0;
+    if (r.renderId && (idx < offset || idx >= offset + r.pages.length)) {
+      const from = Math.max(0, Math.min(idx - 5, total - PREVIEW_PAGE_WINDOW));
+      try {
+        const res = await fetch(apiUrl(`/reports/render/${encodeURIComponent(r.renderId)}/pages?from=${from}&count=${PREVIEW_PAGE_WINDOW}`));
+        if (res.status === 404) { await renderPreview(); return; }
+        const part = await res.json();
+        r.pages = part.pages;
+        r.pageOffset = part.pageOffset;
+      } catch (e) {
+        console.error(e);
+        setStatus('Önizleme sayfaları alınamadı.');
+        return;
+      }
+      state.previewPageIndex = idx;
+      drawPreviewPages();
+      scrollToPreviewPage(idx, 'auto');
+      return;
+    }
+    state.previewPageIndex = idx;
+    scrollToPreviewPage(idx);
   }
 
   function drawPreviewPages() {
@@ -3555,10 +3594,12 @@
     stage.innerHTML = '';
     const r = state.rendered;
     if (!r) return;
+    const offset = r.pageOffset || 0;
 
-    $('#pageIndicator').textContent = t('pageOf', state.previewPageIndex + 1, r.pages.length);
+    $('#pageIndicator').textContent = t('pageOf', state.previewPageIndex + 1, totalPreviewPages());
 
-    r.pages.forEach((p, idx) => {
+    r.pages.forEach((p, i) => {
+      const idx = offset + i;
       const pageEl = document.createElement('div');
       pageEl.className = 'preview-page';
       pageEl.style.width = `${mmToPx(r.pageWidthMm)}px`;
@@ -3722,10 +3763,10 @@
     window.addEventListener('mouseup', () => { drawing = false; });
   }
 
-  function scrollToPreviewPage(idx) {
+  function scrollToPreviewPage(idx, behavior = 'smooth') {
     const pageEl = document.querySelector(`.preview-page[data-page-index="${idx}"]`);
-    if (pageEl) pageEl.scrollIntoView({ behavior: 'smooth' });
-    $('#pageIndicator').textContent = t('pageOf', idx + 1, state.rendered?.pages.length || 1);
+    if (pageEl) pageEl.scrollIntoView({ behavior });
+    $('#pageIndicator').textContent = t('pageOf', idx + 1, totalPreviewPages() || 1);
   }
 
   // ---------- Template Gallery Modal ----------

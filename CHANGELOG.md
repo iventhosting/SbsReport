@@ -4,6 +4,13 @@ Bu projedeki tüm önemli değişiklikler bu dosyada belgelenir.
 
 Format [Keep a Changelog](https://keepachangelog.com/tr/1.0.0/) standardına ve [Semantic Versioning](https://semver.org/) sürümleme kurallarına uygundur.
 
+## [1.0.11] - 2026-12-04
+
+### Eklenenler — Veri Sağlayıcı & Büyük Rapor Önizlemesi
+- **Host veri sağlayıcısı (`ISbsReportDataProvider`):** `builder.Services.AddSbsReportDataProvider<T>()` veya temsilci overload'u ile Web Designer önizlemesi ve `/reports/export/{format}` istekte veri yoksa host uygulamanın `DataSet`'ini kullanır (PostgreSQL, SQL Server vb. her kaynak). Yanıtta veri okuma süresi `dataLoadMs` olarak döner ve önizleme rozetinde `🗄 DB … ms · ⚡ … ms` gösterilir.
+- **Sayfa penceresiyle önizleme:** `RenderRequest.PageWindow` verildiğinde ilk yanıt yalnızca o kadar sayfa taşır; kalan sayfalar `GET /reports/render/{renderId}/pages?from=&count=` ile alınır (sunucu önbelleği: en fazla 2 önizleme, aynı raporun eskisi yenisiyle değişir, 10 dk). Web Designer 40 sayfalık pencere kullanır; 100.000 satırlık 5.883 sayfalık rapor tarayıcıyı dondurmadan açılır.
+- **Sayfaya git kutusu:** Önizleme araç çubuğunda sayfa numarası yazıp Enter ile istenen sayfaya atlama. Büyük önizlemede Yazdır/PDF ve Excel düğmeleri raporun tamamını sunucuda üretir.
+
 ## [1.0.10] - 2026-11-24
 
 ### İyileştirilenler — NuGet Paketi & Dokümantasyon

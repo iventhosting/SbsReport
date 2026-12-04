@@ -10,6 +10,26 @@ Chromium, SkiaSharp, GDI+ veya ticari lisans DLL'leri olmadan **100.000 satırı
 
 ---
 
+## v1.0.11 Yenilikleri
+
+- **Designer önizlemesini kendi veritabanınıza bağlayın:** `builder.Services.AddSbsReportDataProvider(async (rapor, ct) => ...)` veya `ISbsReportDataProvider` ile Web Designer önizlemesi ve sunucu tarafı dışa aktarma host uygulamanızın `DataSet`'ini kullanır.
+- **Büyük rapor önizlemesi:** Sayfa penceresi (40 sayfa) ve "Sayfaya git" kutusu; 100.000 satırlık 5.883 sayfalık rapor tarayıcıyı dondurmadan açılır. Büyük önizlemede Yazdır/PDF ve Excel raporun tamamını sunucuda üretir.
+- **Ölçüm rozeti ve bellek:** Önizlemede `DB … ms · ⚡ … ms`; önizleme önbelleği aynı raporun eski kopyasını bırakır (en fazla 2 kayıt).
+
+```csharp
+builder.Services.AddSbsReportDataProvider(async (rapor, ct) =>
+{
+    if (rapor.Name != "personel_listesi") return null;
+    await using var db = new NpgsqlConnection(connectionString);
+    await db.OpenAsync(ct);
+    var tablo = new DataTable("SqlDataSource1");
+    tablo.Load(await new NpgsqlCommand("SELECT ... FROM personel", db).ExecuteReaderAsync(ct));
+    var veri = new DataSet();
+    veri.Tables.Add(tablo);
+    return veri;
+});
+```
+
 ## v1.0.10 & v1.0.9 Yenilikleri
 
 - **NuGet & Visual Studio İyileştirmeleri:** Saf Markdown NuGet README ve Sobis paket ikonu eklendi.

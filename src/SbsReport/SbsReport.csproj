@@ -10,7 +10,7 @@
     <!-- NuGet Package Metadata -->
     <IsPackable>true</IsPackable>
     <PackageId>SbsReport</PackageId>
-    <Version>1.0.10</Version>
+    <Version>1.0.11</Version>
     <Authors>Serdar ÖZDEMİR (Sobis)</Authors>
     <Company>Sobis</Company>
     <Copyright>Copyright (c) 2026 Serdar ÖZDEMİR / Sobis</Copyright>
@@ -22,7 +22,7 @@
     <PackageProjectUrl>https://github.com/iventhosting/SbsReport</PackageProjectUrl>
     <RepositoryUrl>https://github.com/iventhosting/SbsReport</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
-    <PackageReleaseNotes>1.0.10: NuGet ve Visual Studio için sıfır ham HTML içeren saf Markdown README ve Sobis paket ikonu (icon.png) eklendi. 1.0.9 yeniliklerinin tamamını içerir: OOXML .docx, gelişmiş sayısal .xlsx, AllowHtmlTags (Text &amp; Input), TextInCells, Hesaplanan Sütunlar, ToCurrencyWordsTr, Canlı Rapor Denetleyici, Stil Tasarımcısı, kompakt 3 sekmeli renk paleti, canlı özellik filtreleme, Shift+Ok boyutlandırma ve Ctrl+Ok taşıma.</PackageReleaseNotes>
+    <PackageReleaseNotes>1.0.11: Host veri sağlayıcısı (ISbsReportDataProvider / AddSbsReportDataProvider) ile Web Designer önizlemesi ve sunucu dışa aktarması doğrudan kendi veritabanınızdan (PostgreSQL, SQL Server vb.) beslenir. Büyük raporlar için sayfa penceresiyle önizleme (100.000 satır / 5.883 sayfa tarayıcıyı dondurmadan açılır), Sayfaya git kutusu, önizleme rozetinde DB ve render süresi, bellek dostu önizleme önbelleği.</PackageReleaseNotes>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
     <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
